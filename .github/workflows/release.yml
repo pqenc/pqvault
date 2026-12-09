@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Smoke test pair build
+        run: |
+          pnpm pair
+          test -s dist/alice.html
+          test -s dist/bob.html
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          cat <<EOF > release-notes.md
+          ### Local Offline Pairing Tool (${TAG_NAME})
+
+          For security, **no pre-paired HTML files are published** (each pair embeds a unique 256-bit shared identity key \`K\`).
+          Clone or download the source archive for \`${TAG_NAME}\` and generate your private offline pair locally:
+
+          \`\`\`bash
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm pair -- --a Alice --b Bob
+          \`\`\`
+
+          Deliver the peer's HTML file offline (USB / AirDrop) and never upload or cloud-sync the generated files.
+          EOF
+
+          gh release create "$TAG_NAME" \
+            --title "$TAG_NAME" \
+            --notes-file release-notes.md
