@@ -1,19 +1,23 @@
 import {
+  acceptReply,
   computeChallengeCodes,
-  computeSessionCode,
-  decryptFile,
-  decryptText,
+  computeDirectionalTotp,
+  createHello,
+  decryptSessionFile,
+  decryptSessionText,
   derivePairId,
-  encryptFile,
-  encryptText,
-  generateEphemeralKeyPair,
+  detectHandshakeKind,
+  encryptSessionFile,
+  encryptSessionText,
   generateRandomChallenge,
   parsePskHex,
-  verifyPeerPublicKey,
+  respondToHello,
   zeroize,
-  type EphemeralKeyPair,
+  zeroizeHello,
+  zeroizeSession,
+  type LocalHello,
   type Role,
-  type VerifiedPeerKey,
+  type SessionKeys,
 } from '../crypto.ts';
 import {
   detectInitialLocale,
@@ -47,8 +51,9 @@ const selfName = config.selfName || (myRole === 'A' ? 'Alice' : 'Bob');
 const peerName = config.peerName || (myRole === 'A' ? 'Bob' : 'Alice');
 const pairId = config.pairId || derivePairId(psk);
 
-let myKeyPair: EphemeralKeyPair | null = null;
-let verifiedPeer: VerifiedPeerKey | null = null;
+let localHello: LocalHello | null = null;
+let activeSession: SessionKeys | null = null;
+let myHandshakeMode: 'hello' | 'reply' | 'active' = 'hello';
 let currentLocale: Locale = detectInitialLocale();
 let lastEditSource: 'plaintext' | 'ciphertext' | null = null;
 let isSyncing = false;
@@ -56,8 +61,9 @@ let plainSyncSeq = 0;
 let cipherSyncSeq = 0;
 let plainTimer: number | undefined;
 let cipherTimer: number | undefined;
+let totpTimer: number | undefined;
 
-type PillKind = 'ok' | 'warn' | 'err';
+type PillKind = 'ok' | 'info' | 'warn' | 'err';
 const pillState = new Map<string, { kind: PillKind; render: (tr: Translations) => string; title?: string }>();
 let fileStatusState: { kind: PillKind; render: (tr: Translations) => string } | null = null;
 const copyTimers = new WeakMap<HTMLButtonElement, number>();
@@ -147,84 +153,146 @@ function flashCopied(btn: HTMLButtonElement): void {
   copyTimers.set(btn, timer);
 }
 
-function renderMyKey(): void {
-  if (!myKeyPair) return;
-  $<HTMLTextAreaElement>('my-key').value = myKeyPair.publicKeyArmor;
-  const fpEl = $<HTMLButtonElement>('my-fp');
-  fpEl.textContent = myKeyPair.fingerprint.short;
-  fpEl.title = `${t().fpCopyTitle}\nSHA-256: ${myKeyPair.fingerprint.full}`;
+function replaceActiveSession(next: SessionKeys | null): void {
+  if (activeSession) {
+    zeroizeSession(activeSession);
+  }
+  activeSession = next;
+  renderSessionCode();
+}
+
+function renderMyHandshakeStatus(): void {
+  if (myHandshakeMode === 'hello') {
+    setPill('my-hs-status', 'info', (tr) => tr.myStatusHello(peerName));
+  } else if (myHandshakeMode === 'reply') {
+    setPill('my-hs-status', 'ok', (tr) => tr.myStatusReplyReady(peerName));
+  } else {
+    setPill('my-hs-status', 'ok', (tr) => tr.myStatusSessionActive);
+  }
 }
 
 function renderSessionCode(): void {
   const el = $('session-code');
-  if (myKeyPair && verifiedPeer) {
+  if (activeSession) {
     el.className = 'code-big';
-    el.textContent = computeSessionCode(psk, myRole, myKeyPair.publicKey, verifiedPeer.publicKey);
+    el.textContent = activeSession.sessionCode;
   } else {
     el.className = 'code-big muted';
     el.textContent = t().sessionCodePending;
   }
 }
 
-function renderChallengeCodes(): void {
+function renderVerificationCodes(): void {
   const challenge = $<HTMLInputElement>('challenge-input').value.trim();
+  const modeBadge = $('verify-mode-badge');
   const myValEl = $('my-code-value');
   const peerValEl = $('peer-code-value');
-  if (!challenge) {
-    myValEl.textContent = '--- ---';
-    peerValEl.textContent = '--- ---';
+
+  if (challenge) {
+    const { myCode, peerCode } = computeChallengeCodes(psk, myRole, challenge);
+    myValEl.textContent = myCode;
+    peerValEl.textContent = peerCode;
+    modeBadge.className = 'pill ok';
+    modeBadge.textContent = t().challengeModeBadge;
     return;
   }
-  const { myCode, peerCode } = computeChallengeCodes(psk, myRole, challenge);
+
+  const { myCode, peerCode, remainingSec } = computeDirectionalTotp(psk, myRole);
   myValEl.textContent = myCode;
   peerValEl.textContent = peerCode;
+  modeBadge.className = remainingSec <= 5 ? 'pill warn' : 'pill info';
+  modeBadge.textContent = t().totpModeBadge(remainingSec);
 }
 
-function regenerateKeyPair(): void {
-  if (myKeyPair) {
-    zeroize(myKeyPair.secretKey);
-  }
-  myKeyPair = generateEphemeralKeyPair(psk, myRole);
-  renderMyKey();
-  renderSessionCode();
-
-  if (lastEditSource === 'ciphertext') {
-    isSyncing = true;
-    $<HTMLTextAreaElement>('plaintext').value = '';
-    $<HTMLTextAreaElement>('ciphertext').value = '';
-    isSyncing = false;
-    lastEditSource = null;
-    clearPill('plain-status');
-    clearPill('cipher-status');
-  }
+function scheduleTotpTick(): void {
+  if (totpTimer !== undefined) window.clearTimeout(totpTimer);
+  renderVerificationCodes();
+  const delay = 1000 - (Date.now() % 1000) + 20;
+  totpTimer = window.setTimeout(scheduleTotpTick, delay);
 }
 
-function parsePeerKeyInput(): void {
-  const raw = $<HTMLTextAreaElement>('peer-key').value.trim();
+function startNewSession(): void {
+  if (localHello) {
+    zeroizeHello(localHello);
+  }
+  replaceActiveSession(null);
+  localHello = createHello(psk, myRole);
+  myHandshakeMode = 'hello';
+
+  $<HTMLTextAreaElement>('my-hs').value = localHello.armor;
+  $<HTMLTextAreaElement>('peer-hs').value = '';
+  renderMyHandshakeStatus();
+  clearPill('peer-hs-status');
+
+  window.clearTimeout(plainTimer);
+  window.clearTimeout(cipherTimer);
+  plainSyncSeq++;
+  cipherSyncSeq++;
+  isSyncing = true;
+  $<HTMLTextAreaElement>('plaintext').value = '';
+  $<HTMLTextAreaElement>('ciphertext').value = '';
+  isSyncing = false;
+  lastEditSource = null;
+  clearPill('plain-status');
+  clearPill('cipher-status');
+}
+
+function handlePeerHandshakeInput(): void {
+  const raw = $<HTMLTextAreaElement>('peer-hs').value.trim();
   if (!raw) {
-    verifiedPeer = null;
-    clearPill('peer-status');
-    renderSessionCode();
+    replaceActiveSession(null);
+    clearPill('peer-hs-status');
+    if (localHello) {
+      myHandshakeMode = 'hello';
+      $<HTMLTextAreaElement>('my-hs').value = localHello.armor;
+      renderMyHandshakeStatus();
+    }
     return;
   }
 
+  const kind = detectHandshakeKind(raw);
   try {
-    const parsed = verifyPeerPublicKey(psk, myRole, raw);
-    verifiedPeer = parsed;
-    const shortFp = parsed.fingerprint.short;
-    setPill('peer-status', 'ok', (tr) => tr.statusVerified(shortFp), `SHA-256: ${parsed.fingerprint.full}`);
+    if (kind === 'hello') {
+      const { replyArmor, session } = respondToHello(psk, myRole, raw);
+      replaceActiveSession(session);
+      myHandshakeMode = 'reply';
+      $<HTMLTextAreaElement>('my-hs').value = replyArmor;
+      renderMyHandshakeStatus();
+      const sas = session.sessionCode;
+      setPill('peer-hs-status', 'ok', (tr) => tr.statusSessionReady(sas));
+    } else if (kind === 'reply') {
+      if (!localHello) {
+        throw new Error('No pending local HELLO');
+      }
+      const session = acceptReply(psk, localHello, raw);
+      replaceActiveSession(session);
+      myHandshakeMode = 'active';
+      renderMyHandshakeStatus();
+      const sas = session.sessionCode;
+      setPill('peer-hs-status', 'ok', (tr) => tr.statusSessionReady(sas));
+    } else {
+      throw new Error('Invalid handshake packet');
+    }
+
+    // Auto-sync any pending plaintext or ciphertext once session is active.
+    if ($<HTMLTextAreaElement>('plaintext').value && lastEditSource !== 'ciphertext') {
+      const seq = ++plainSyncSeq;
+      syncFromPlaintext(seq);
+    } else if ($<HTMLTextAreaElement>('ciphertext').value.trim() && lastEditSource === 'ciphertext') {
+      const seq = ++cipherSyncSeq;
+      syncFromCiphertext(seq);
+    }
   } catch (err) {
-    verifiedPeer = null;
+    replaceActiveSession(null);
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('Wrong direction')) {
-      setPill('peer-status', 'err', (tr) => tr.statusWrongDirection);
+      setPill('peer-hs-status', 'err', (tr) => tr.statusWrongDirection);
     } else if (msg.includes('authentication failed')) {
-      setPill('peer-status', 'err', (tr) => tr.statusKeyAuthFailed);
+      setPill('peer-hs-status', 'err', (tr) => tr.statusAuthFailed);
     } else {
-      setPill('peer-status', 'err', (tr) => tr.statusInvalidKey);
+      setPill('peer-hs-status', 'err', (tr) => tr.statusInvalidPacket);
     }
   }
-  renderSessionCode();
 }
 
 function syncFromPlaintext(seq: number): void {
@@ -244,25 +312,26 @@ function syncFromPlaintext(seq: number): void {
     return;
   }
 
-  if (!verifiedPeer) {
+  if (!activeSession) {
     isSyncing = true;
     cipherEl.value = '';
     isSyncing = false;
-    setPill('cipher-status', 'warn', (tr) => tr.statusNeedPeerKey);
+    setPill('cipher-status', 'warn', (tr) => tr.statusNeedSession);
     return;
   }
 
   try {
-    const armored = encryptText(psk, myRole, verifiedPeer.publicKey, plain);
+    const token = encryptSessionText(activeSession, plain);
     isSyncing = true;
-    cipherEl.value = armored;
+    cipherEl.value = token;
     isSyncing = false;
-    setPill('cipher-status', 'ok', (tr) => tr.statusEncrypted);
+    const len = token.length;
+    setPill('cipher-status', 'ok', (tr) => tr.statusEncrypted(len));
   } catch {
     isSyncing = true;
     cipherEl.value = '';
     isSyncing = false;
-    setPill('cipher-status', 'err', (tr) => tr.statusInvalidKey);
+    setPill('cipher-status', 'err', (tr) => tr.statusDecryptFailed);
   }
 }
 
@@ -283,10 +352,17 @@ function syncFromCiphertext(seq: number): void {
     return;
   }
 
-  if (!myKeyPair) return;
+  if (!activeSession) {
+    isSyncing = true;
+    plainEl.value = '';
+    isSyncing = false;
+    clearPill('plain-status');
+    setPill('cipher-status', 'warn', (tr) => tr.statusNeedSession);
+    return;
+  }
 
   try {
-    const decrypted = decryptText(psk, myRole, myKeyPair, cipher);
+    const decrypted = decryptSessionText(activeSession, cipher);
     isSyncing = true;
     plainEl.value = decrypted;
     isSyncing = false;
@@ -301,16 +377,14 @@ function syncFromCiphertext(seq: number): void {
 }
 
 async function handleEncryptFile(file: File): Promise<void> {
-  if (!verifiedPeer) {
-    setFileStatus('warn', (tr) => tr.fileNeedPeerKey);
+  if (!activeSession) {
+    setFileStatus('warn', (tr) => tr.fileNeedSession);
     return;
   }
   try {
     const buf = await file.arrayBuffer();
-    const { encryptedBytes, downloadFilename } = encryptFile(
-      psk,
-      myRole,
-      verifiedPeer.publicKey,
+    const { encryptedBytes, downloadFilename } = encryptSessionFile(
+      activeSession,
       file.name,
       new Uint8Array(buf),
     );
@@ -323,10 +397,13 @@ async function handleEncryptFile(file: File): Promise<void> {
 }
 
 async function handleDecryptFile(file: File): Promise<void> {
-  if (!myKeyPair) return;
+  if (!activeSession) {
+    setFileStatus('warn', (tr) => tr.fileNeedSession);
+    return;
+  }
   try {
     const buf = await file.arrayBuffer();
-    const { filename, fileBytes } = decryptFile(psk, myRole, myKeyPair, new Uint8Array(buf));
+    const { filename, fileBytes } = decryptSessionFile(activeSession, new Uint8Array(buf));
     downloadBlob(filename, fileBytes);
     const sizeText = formatSize(fileBytes.byteLength);
     setFileStatus('ok', (tr) => tr.fileDecryptedOk(filename, sizeText));
@@ -398,14 +475,14 @@ function applyLocale(locale: Locale): void {
     }
   });
 
-  $('my-key-title').textContent = tr.myKeyTitle(selfName);
-  $('peer-key-title').textContent = tr.peerKeyTitle(peerName);
-  $<HTMLTextAreaElement>('peer-key').placeholder = tr.peerKeyPlaceholder(peerName);
+  $('my-hs-title').textContent = tr.myHandshakeTitle(selfName);
+  $('peer-hs-title').textContent = tr.peerHandshakeTitle(peerName);
+  $<HTMLTextAreaElement>('peer-hs').placeholder = tr.peerHandshakePlaceholder(peerName);
   $('my-code-label').textContent = tr.myCodeLabel(selfName, peerName);
   $('peer-code-label').textContent = tr.peerCodeLabel(peerName, selfName);
 
-  renderMyKey();
   renderSessionCode();
+  renderVerificationCodes();
 
   for (const [id, entry] of pillState.entries()) {
     const el = $(id);
@@ -433,57 +510,41 @@ function init(): void {
     });
   });
 
-  // Row 1: Ephemeral keys
-  $<HTMLButtonElement>('btn-new-key').addEventListener('click', regenerateKeyPair);
-  $<HTMLButtonElement>('btn-copy-my-key').addEventListener('click', async (e) => {
+  // Row 1: 1-RTT Handshake
+  $<HTMLButtonElement>('btn-new-session').addEventListener('click', startNewSession);
+  $<HTMLButtonElement>('btn-copy-my-hs').addEventListener('click', async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
-    if (myKeyPair && await copyToClipboard(myKeyPair.publicKeyArmor)) {
+    const val = $<HTMLTextAreaElement>('my-hs').value;
+    if (await copyToClipboard(val)) {
       flashCopied(btn);
     }
   });
-  $<HTMLButtonElement>('my-fp').addEventListener('click', async () => {
-    if (!myKeyPair) return;
-    const fpEl = $<HTMLButtonElement>('my-fp');
-    if (await copyToClipboard(myKeyPair.fingerprint.short)) {
-      fpEl.textContent = t().btnCopied;
-      window.setTimeout(() => {
-        if (myKeyPair) fpEl.textContent = myKeyPair.fingerprint.short;
-      }, 1200);
-    }
-  });
 
-  const peerKeyEl = $<HTMLTextAreaElement>('peer-key');
-  const handlePeerChange = (): void => {
-    parsePeerKeyInput();
-    if ($<HTMLTextAreaElement>('plaintext').value && lastEditSource !== 'ciphertext') {
-      const seq = ++plainSyncSeq;
-      syncFromPlaintext(seq);
-    }
-  };
-  peerKeyEl.addEventListener('input', handlePeerChange);
+  const peerHsEl = $<HTMLTextAreaElement>('peer-hs');
+  peerHsEl.addEventListener('input', handlePeerHandshakeInput);
 
-  $<HTMLButtonElement>('btn-paste-peer-key').addEventListener('click', async () => {
+  $<HTMLButtonElement>('btn-paste-peer-hs').addEventListener('click', async () => {
     try {
       if (navigator.clipboard?.readText) {
         const text = await navigator.clipboard.readText();
         if (text) {
-          peerKeyEl.value = text.trim();
-          handlePeerChange();
+          peerHsEl.value = text.trim();
+          handlePeerHandshakeInput();
           return;
         }
       }
     } catch {
       // Clipboard read may be unavailable on file://; focus for manual paste.
     }
-    peerKeyEl.focus();
+    peerHsEl.focus();
   });
 
-  $<HTMLButtonElement>('btn-clear-peer-key').addEventListener('click', () => {
-    peerKeyEl.value = '';
-    handlePeerChange();
+  $<HTMLButtonElement>('btn-clear-peer-hs').addEventListener('click', () => {
+    peerHsEl.value = '';
+    handlePeerHandshakeInput();
   });
 
-  // Row 2: Bidirectional live-synced text (race-free debounced sequence counter)
+  // Row 2: Bidirectional live-synced compact text
   const plainEl = $<HTMLTextAreaElement>('plaintext');
   plainEl.addEventListener('input', () => {
     if (isSyncing) return;
@@ -532,28 +593,41 @@ function init(): void {
 
   $<HTMLButtonElement>('btn-clear-cipher').addEventListener('click', clearBothText);
 
-  // Row 3: Encrypted files (hidden filename) & context-bound call verification
+  // Row 3: Encrypted files & dual-mode verification
   wireDropZone('enc-file-drop', 'enc-file-input', handleEncryptFile);
   wireDropZone('dec-file-drop', 'dec-file-input', handleDecryptFile);
 
   const challengeInput = $<HTMLInputElement>('challenge-input');
-  challengeInput.addEventListener('input', renderChallengeCodes);
+  challengeInput.addEventListener('input', renderVerificationCodes);
   $<HTMLButtonElement>('btn-rand-challenge').addEventListener('click', () => {
     challengeInput.value = generateRandomChallenge(4);
-    renderChallengeCodes();
+    renderVerificationCodes();
+  });
+  $<HTMLButtonElement>('btn-clear-challenge').addEventListener('click', () => {
+    challengeInput.value = '';
+    renderVerificationCodes();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleTotpTick();
   });
 
   window.addEventListener('beforeunload', () => {
-    if (myKeyPair) {
-      zeroize(myKeyPair.secretKey);
-      myKeyPair = null;
+    if (totpTimer !== undefined) window.clearTimeout(totpTimer);
+    if (localHello) {
+      zeroizeHello(localHello);
+      localHello = null;
+    }
+    if (activeSession) {
+      zeroizeSession(activeSession);
+      activeSession = null;
     }
     zeroize(psk);
   });
 
-  regenerateKeyPair();
+  startNewSession();
   applyLocale(currentLocale);
-  renderChallengeCodes();
+  scheduleTotpTick();
 }
 
 init();

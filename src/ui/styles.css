@@ -225,6 +225,12 @@ header {
   border-color: var(--accent-border);
 }
 
+.pill.info {
+  color: var(--blue-text);
+  background: var(--blue-dim);
+  border-color: var(--blue-border);
+}
+
 .pill.warn {
   color: var(--warn-text);
   background: var(--warn-dim);

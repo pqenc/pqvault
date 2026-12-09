@@ -5,23 +5,28 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  ARMOR_KEY,
-  ARMOR_MESSAGE,
+  acceptReply,
+  ARMOR_HELLO,
+  ARMOR_REPLY,
   computeChallengeCodes,
-  computeSessionCode,
+  computeDirectionalTotp,
+  createHello,
   decodeArmor,
-  decryptFile,
-  decryptText,
+  decryptSessionFile,
+  decryptSessionText,
   derivePairId,
+  detectHandshakeKind,
   encodeArmor,
-  encryptFile,
-  encryptText,
-  generateEphemeralKeyPair,
+  encryptSessionFile,
+  encryptSessionText,
   generateRandomChallenge,
   parsePskHex,
+  respondToHello,
   sanitizeFilename,
-  verifyPeerPublicKey,
+  SHORT_MSG_PREFIX,
   zeroize,
+  zeroizeHello,
+  zeroizeSession,
 } from '../src/crypto.ts';
 import { TRANSLATIONS } from '../src/ui/i18n.ts';
 
@@ -29,126 +34,134 @@ function freshPsk(): Uint8Array {
   return new Uint8Array(randomBytes(32));
 }
 
-test('ephemeral key authentication, direction separation, and anti-reflection', () => {
+test('1-RTT post-quantum handshake works in both initiation directions', () => {
+  const psk = freshPsk();
+
+  // Case 1: Alice initiates -> Bob responds -> Alice accepts
+  const aliceHello = createHello(psk, 'A');
+  assert.equal(detectHandshakeKind(aliceHello.armor), 'hello');
+  const bobResp = respondToHello(psk, 'B', aliceHello.armor);
+  assert.equal(detectHandshakeKind(bobResp.replyArmor), 'reply');
+  const aliceSess = acceptReply(psk, aliceHello, bobResp.replyArmor);
+
+  assert.deepEqual(aliceSess.keyAtoB, bobResp.session.keyAtoB);
+  assert.deepEqual(aliceSess.keyBtoA, bobResp.session.keyBtoA);
+  assert.equal(aliceSess.sessionCode, bobResp.session.sessionCode);
+  assert.match(aliceSess.sessionCode, /^\d{3} \d{3}$/);
+
+  // Case 2: Bob initiates -> Alice responds -> Bob accepts
+  const bobHello = createHello(psk, 'B');
+  const aliceResp = respondToHello(psk, 'A', bobHello.armor);
+  const bobSess = acceptReply(psk, bobHello, aliceResp.replyArmor);
+
+  assert.deepEqual(bobSess.keyAtoB, aliceResp.session.keyAtoB);
+  assert.deepEqual(bobSess.keyBtoA, aliceResp.session.keyBtoA);
+  assert.equal(bobSess.sessionCode, aliceResp.session.sessionCode);
+
+  zeroizeHello(aliceHello);
+  zeroizeHello(bobHello);
+  zeroizeSession(aliceSess);
+  zeroizeSession(bobResp.session);
+  zeroizeSession(bobSess);
+  zeroizeSession(aliceResp.session);
+});
+
+test('handshake rejects reflection, wrong PSK, tampering, and cross-session replay', () => {
   const psk = freshPsk();
   const wrongPsk = freshPsk();
 
-  const alice = generateEphemeralKeyPair(psk, 'A');
-  const bob = generateEphemeralKeyPair(psk, 'B');
+  const aliceHello1 = createHello(psk, 'A');
+  const aliceHello2 = createHello(psk, 'A');
+  const bobResp1 = respondToHello(psk, 'B', aliceHello1.armor);
 
-  assert.ok(alice.publicKeyArmor.includes(`-----BEGIN ${ARMOR_KEY}-----`));
+  // Reflection: Alice pastes her own HELLO
+  assert.throws(() => respondToHello(psk, 'A', aliceHello1.armor), /Wrong direction/);
+  // Reflection: Bob pastes his own REPLY
+  const bobHello = createHello(psk, 'B');
+  assert.throws(() => acceptReply(psk, bobHello, bobResp1.replyArmor), /Wrong direction/);
 
-  // Bob verifies Alice's key; Alice verifies Bob's key
-  const verifiedAlice = verifyPeerPublicKey(psk, 'B', alice.publicKeyArmor);
-  const verifiedBob = verifyPeerPublicKey(psk, 'A', bob.publicKeyArmor);
-  assert.deepEqual(verifiedAlice.publicKey, alice.publicKey);
-  assert.deepEqual(verifiedBob.publicKey, bob.publicKey);
+  // Wrong PSK
+  assert.throws(() => respondToHello(wrongPsk, 'B', aliceHello1.armor), /authentication failed/);
+  assert.throws(() => acceptReply(wrongPsk, aliceHello1, bobResp1.replyArmor), /authentication failed/);
 
-  // Reflection attack: pasting Alice's own key into Alice's peer box must fail
+  // Cross-session replay: Bob's reply for HELLO #1 cannot be accepted for HELLO #2
+  assert.throws(() => acceptReply(psk, aliceHello2, bobResp1.replyArmor), /authentication failed/);
+
+  // Bit flip in HELLO and REPLY
+  const rawHello = decodeArmor(ARMOR_HELLO, aliceHello1.armor);
+  rawHello[30] ^= 0x01;
   assert.throws(
-    () => verifyPeerPublicKey(psk, 'A', alice.publicKeyArmor),
-    /Wrong direction/,
-  );
-
-  // Wrong PSK must fail authentication
-  assert.throws(
-    () => verifyPeerPublicKey(wrongPsk, 'B', alice.publicKeyArmor),
+    () => respondToHello(psk, 'B', encodeArmor(ARMOR_HELLO, rawHello)),
     /authentication failed/,
   );
 
-  // Bit flip in armored key must fail authentication
-  const raw = decodeArmor(ARMOR_KEY, alice.publicKeyArmor);
-  raw[20] ^= 0x01;
+  const rawReply = decodeArmor(ARMOR_REPLY, bobResp1.replyArmor);
+  rawReply[30] ^= 0x01;
   assert.throws(
-    () => verifyPeerPublicKey(psk, 'B', encodeArmor(ARMOR_KEY, raw)),
+    () => acceptReply(psk, aliceHello1, encodeArmor(ARMOR_REPLY, rawReply)),
     /authentication failed/,
   );
 });
 
-test('forward-secret bidirectional text encryption and tamper resistance', () => {
+test('compact PQV2 text ciphertexts are short, bidirectional, tamper-proof, and forward-secret', () => {
   const psk = freshPsk();
-  const alice = generateEphemeralKeyPair(psk, 'A');
-  const bob = generateEphemeralKeyPair(psk, 'B');
+  const aliceHello = createHello(psk, 'A');
+  const bobResp = respondToHello(psk, 'B', aliceHello.armor);
+  const aliceSess = acceptReply(psk, aliceHello, bobResp.replyArmor);
+  const bobSess = bobResp.session;
 
-  const msgAtoB = 'Hello Bob! 机密信息 🔐 こんにちは';
-  const ctAtoB = encryptText(psk, 'A', bob.publicKey, msgAtoB);
-  assert.ok(ctAtoB.startsWith(`-----BEGIN ${ARMOR_MESSAGE}-----`));
-  assert.equal(decryptText(psk, 'B', bob, ctAtoB), msgAtoB);
+  const shortMsg = '晚上吃啥';
+  const compactCt = encryptSessionText(aliceSess, shortMsg);
+  assert.ok(compactCt.startsWith(SHORT_MSG_PREFIX));
+  // 15B header + 12B UTF-8 + 16B tag = 43B -> 60 chars Base64 + 5 chars prefix = 65 chars
+  assert.ok(compactCt.length <= 70, `Expected compact ciphertext <= 70 chars, got ${compactCt.length}`);
+  assert.equal(decryptSessionText(bobSess, compactCt), shortMsg);
 
-  const msgBtoA = 'Copy that Alice! 收到！了解しました！';
-  const ctBtoA = encryptText(psk, 'B', alice.publicKey, msgBtoA);
-  assert.equal(decryptText(psk, 'A', alice, ctBtoA), msgBtoA);
+  const replyMsg = 'Hello Alice! 拉面怎么样 🍜 こんにちは';
+  const replyCt = encryptSessionText(bobSess, replyMsg);
+  assert.equal(decryptSessionText(aliceSess, replyCt), replyMsg);
 
-  // Reflection: Alice cannot decrypt her own A->B ciphertext even if replayed
-  assert.throws(
-    () => decryptText(psk, 'A', alice, ctAtoB),
-    /Invalid sender role/,
-  );
+  // Reflection: Alice cannot decrypt her own A->B token
+  assert.throws(() => decryptSessionText(aliceSess, compactCt), /Wrong sender/);
 
-  // Forward secrecy: even if PSK leaks, a new ephemeral key pair cannot decrypt past messages
-  const bobNextSession = generateEphemeralKeyPair(psk, 'B');
-  assert.throws(
-    () => decryptText(psk, 'B', bobNextSession, ctAtoB),
-    /Decryption failed/,
-  );
+  // Forward secrecy: a brand new session with the SAME PSK cannot decrypt previous session's messages
+  const nextHello = createHello(psk, 'A');
+  const nextBob = respondToHello(psk, 'B', nextHello.armor);
+  assert.throws(() => decryptSessionText(nextBob.session, compactCt), /Decryption failed/);
 
-  // Wrong PSK cannot decrypt even with Bob's ephemeral key
-  const wrongPsk = freshPsk();
-  assert.throws(
-    () => decryptText(wrongPsk, 'B', bob, ctAtoB),
-    /Decryption failed/,
-  );
-
-  // Bit flip in header or ciphertext body fails authentication
-  const raw = decodeArmor(ARMOR_MESSAGE, ctAtoB);
-  for (const pos of [10, 1130, raw.length - 1]) {
-    const tampered = new Uint8Array(raw);
-    tampered[pos] ^= 0x01;
-    assert.throws(
-      () => decryptText(psk, 'B', bob, encodeArmor(ARMOR_MESSAGE, tampered)),
-      /Decryption failed/,
-    );
-  }
+  // Bit flip fails GCM authentication
+  const badToken =
+    compactCt.slice(0, -2) + (compactCt.at(-2) === 'A' ? 'B' : 'A') + compactCt.at(-1);
+  assert.throws(() => decryptSessionText(bobSess, badToken), /Decryption failed|Invalid Base64/);
 });
 
-test('encrypted file hides original filename and restores it on decryption', () => {
+test('session file encryption hides original filename and preserves forward secrecy', () => {
   const psk = freshPsk();
-  const bob = generateEphemeralKeyPair(psk, 'B');
+  const aliceHello = createHello(psk, 'A');
+  const bobResp = respondToHello(psk, 'B', aliceHello.armor);
+  const aliceSess = acceptReply(psk, aliceHello, bobResp.replyArmor);
+  const bobSess = bobResp.session;
+
   const content = new Uint8Array(randomBytes(4096));
   const originalName = '2026 机密合同 🔐 日本語.pdf';
 
-  const { encryptedBytes, downloadFilename } = encryptFile(
-    psk,
-    'A',
-    bob.publicKey,
-    originalName,
-    content,
-  );
-
-  // Opaque download filename hides original metadata
+  const { encryptedBytes, downloadFilename } = encryptSessionFile(aliceSess, originalName, content);
   assert.match(downloadFilename, /^pqv-[0-9a-f]{8}\.enc$/);
   assert.ok(!downloadFilename.includes('合同'));
-  assert.ok(!downloadFilename.includes('.pdf'));
 
-  // Decrypt recovers exact filename and bytes
-  const restored = decryptFile(psk, 'B', bob, encryptedBytes);
+  const restored = decryptSessionFile(bobSess, encryptedBytes);
   assert.equal(restored.filename, originalName);
   assert.deepEqual(restored.fileBytes, content);
 
-  // Forward secrecy on files: new ephemeral key pair cannot decrypt past file
-  const bobLater = generateEphemeralKeyPair(psk, 'B');
-  assert.throws(
-    () => decryptFile(psk, 'B', bobLater, encryptedBytes),
-    /Decryption failed/,
-  );
+  // Forward secrecy: new session with same PSK cannot decrypt old file
+  const nextHello = createHello(psk, 'A');
+  const nextBob = respondToHello(psk, 'B', nextHello.armor);
+  assert.throws(() => decryptSessionFile(nextBob.session, encryptedBytes), /Decryption failed/);
 
-  // Tampering fails decryption
+  // Tamper check
   const tampered = new Uint8Array(encryptedBytes);
   tampered[tampered.length - 1] ^= 0xff;
-  assert.throws(
-    () => decryptFile(psk, 'B', bob, tampered),
-    /Decryption failed/,
-  );
+  assert.throws(() => decryptSessionFile(bobSess, tampered), /Decryption failed/);
 });
 
 test('filename sanitization prevents path traversal', () => {
@@ -158,32 +171,30 @@ test('filename sanitization prevents path traversal', () => {
   assert.equal(sanitizeFilename('   '), 'decrypted-file');
 });
 
-test('context-bound session code and directional anti-deepfake challenge codes', () => {
+test('directional 30s TOTP and context-bound challenge codes defeat reflection and relay', () => {
   const psk = freshPsk();
-  const alice = generateEphemeralKeyPair(psk, 'A');
-  const bob = generateEphemeralKeyPair(psk, 'B');
-  const eve = generateEphemeralKeyPair(freshPsk(), 'A');
+  const ts = 1_796_810_250_000;
 
-  // Session code matches when both hold exact (pkA, pkB)
-  const sasAlice = computeSessionCode(psk, 'A', alice.publicKey, bob.publicKey);
-  const sasBob = computeSessionCode(psk, 'B', bob.publicKey, alice.publicKey);
-  assert.match(sasAlice, /^\d{3} \d{3}$/);
-  assert.equal(sasAlice, sasBob);
+  const totpA = computeDirectionalTotp(psk, 'A', ts);
+  const totpB = computeDirectionalTotp(psk, 'B', ts);
 
-  // If Eve substitutes a public key, session code diverges
-  const sasTampered = computeSessionCode(psk, 'B', bob.publicKey, eve.publicKey);
-  assert.notEqual(sasAlice, sasTampered);
+  assert.match(totpA.myCode, /^\d{3} \d{3}$/);
+  assert.equal(totpA.myCode, totpB.peerCode);
+  assert.equal(totpB.myCode, totpA.peerCode);
+  assert.notEqual(totpA.myCode, totpA.peerCode);
+  assert.ok(totpA.remainingSec >= 1 && totpA.remainingSec <= 30);
 
-  // Directional challenge codes: Alice's prove code === Bob's expected peer code
+  // Next 30s step yields different codes
+  const totpNext = computeDirectionalTotp(psk, 'A', ts + 30_000);
+  assert.notEqual(totpA.myCode, totpNext.myCode);
+
+  // Context-bound challenge codes
   const cAlice = computeChallengeCodes(psk, 'A', '50000-8841');
   const cBob = computeChallengeCodes(psk, 'B', '  50000-8841  ');
   assert.equal(cAlice.myCode, cBob.peerCode);
   assert.equal(cBob.myCode, cAlice.peerCode);
-  // Anti-reflection: A->B code differs from B->A code
   assert.notEqual(cAlice.myCode, cAlice.peerCode);
-  // Context-binding: different matter yields different code
-  const cOther = computeChallengeCodes(psk, 'A', '50000-9999');
-  assert.notEqual(cAlice.myCode, cOther.myCode);
+  assert.notEqual(cAlice.myCode, computeChallengeCodes(psk, 'A', '50000-9999').myCode);
 
   assert.match(generateRandomChallenge(4), /^\d{4}$/);
   assert.match(derivePairId(psk), /^[0-9A-F]{4}-[0-9A-F]{4}$/);

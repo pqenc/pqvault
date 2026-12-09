@@ -13,7 +13,7 @@
       <div class="brand">
         <h1>PQVault</h1>
         <span id="pair-badge" class="pair-badge"></span>
-        <span class="spec-badge" data-i18n="headerBadge">X-Wing + PSK · AES-256-GCM · Forward Secret · Offline</span>
+        <span class="spec-badge" data-i18n="headerBadge">1-RTT X-Wing + PSK · Compact AES-256-GCM · Forward Secret · Offline</span>
       </div>
 
       <div class="lang-switch" role="group" aria-label="Language selector">
@@ -23,38 +23,38 @@
       </div>
     </header>
 
-    <!-- Row 1: Authenticated Ephemeral Keys -->
+    <!-- Row 1: 1-RTT Authenticated Post-Quantum Session Handshake -->
     <section class="grid-2">
       <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 id="my-key-title" class="pane-title">My Ephemeral Key</h2>
-            <button id="my-fp" class="pill fp" type="button"></button>
+            <h2 id="my-hs-title" class="pane-title">My Handshake</h2>
+            <span id="my-hs-status" class="pill info"></span>
           </div>
           <div class="pane-actions">
-            <button id="btn-copy-my-key" class="btn" type="button" data-i18n="btnCopy">Copy</button>
-            <button id="btn-new-key" class="btn" type="button" data-i18n="btnNew">New</button>
+            <button id="btn-copy-my-hs" class="btn" type="button" data-i18n="btnCopy">Copy</button>
+            <button id="btn-new-session" class="btn" type="button" data-i18n="btnNew">New Session</button>
           </div>
         </div>
-        <textarea id="my-key" class="key-area" readonly spellcheck="false"></textarea>
+        <textarea id="my-hs" class="key-area" readonly spellcheck="false"></textarea>
       </div>
 
       <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 id="peer-key-title" class="pane-title">Peer Ephemeral Key</h2>
-            <span id="peer-status" class="pill hidden"></span>
+            <h2 id="peer-hs-title" class="pane-title">Peer Handshake</h2>
+            <span id="peer-hs-status" class="pill hidden"></span>
           </div>
           <div class="pane-actions">
-            <button id="btn-paste-peer-key" class="btn" type="button" data-i18n="btnPaste">Paste</button>
-            <button id="btn-clear-peer-key" class="btn" type="button" data-i18n="btnClear">Clear</button>
+            <button id="btn-paste-peer-hs" class="btn" type="button" data-i18n="btnPaste">Paste</button>
+            <button id="btn-clear-peer-hs" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="peer-key" class="key-area" spellcheck="false"></textarea>
+        <textarea id="peer-hs" class="key-area" spellcheck="false"></textarea>
       </div>
     </section>
 
-    <!-- Row 2: Live-Synced Text Encryption / Decryption -->
+    <!-- Row 2: Live-Synced Compact Text Encryption / Decryption -->
     <section class="grid-2">
       <div class="pane">
         <div class="pane-head">
@@ -67,13 +67,13 @@
             <button id="btn-clear-plain" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="plaintext" class="msg-area plain" data-i18n-placeholder="plaintextPlaceholder" placeholder="Type or paste plaintext — automatically encrypted to ciphertext..."></textarea>
+        <textarea id="plaintext" class="msg-area plain" data-i18n-placeholder="plaintextPlaceholder" placeholder="Type or paste plaintext — encrypts into a compact PQV2 ciphertext..."></textarea>
       </div>
 
       <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 class="pane-title" data-i18n="ciphertextTitle">Ciphertext</h2>
+            <h2 class="pane-title" data-i18n="ciphertextTitle">Compact Ciphertext (PQV2)</h2>
             <span id="cipher-status" class="pill hidden"></span>
           </div>
           <div class="pane-actions">
@@ -81,11 +81,11 @@
             <button id="btn-clear-cipher" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="ciphertext" class="msg-area" spellcheck="false" data-i18n-placeholder="ciphertextPlaceholder" placeholder="Encrypted output appears here, or paste received PQVAULT MESSAGE to decrypt..."></textarea>
+        <textarea id="ciphertext" class="msg-area" spellcheck="false" data-i18n-placeholder="ciphertextPlaceholder" placeholder="Compact PQV2:... ciphertext appears here, or paste peer ciphertext to decrypt..."></textarea>
       </div>
     </section>
 
-    <!-- Row 3: File Encryption (Hidden Filename) & Context-Bound Call Verification -->
+    <!-- Row 3: Encrypted Files (Hidden Filename) & Dual-Mode Call Verification -->
     <section class="grid-2">
       <div class="pane">
         <div class="pane-head">
@@ -111,18 +111,10 @@
 
       <div class="pane">
         <div class="pane-head">
-          <h2 class="pane-title" data-i18n="verifyTitle">Call Verification (Anti-Deepfake)</h2>
-        </div>
-
-        <div class="verify-row">
-          <span class="verify-label" data-i18n="sessionCodeLabel">Session Code (bound to both keys)</span>
-          <span id="session-code" class="code-big muted">—</span>
-        </div>
-
-        <label class="verify-label" for="challenge-input" data-i18n="challengeLabel">Call challenge / matter (e.g. random digits or "50000-8841")</label>
-        <div class="challenge-input-row">
-          <input id="challenge-input" type="text" data-i18n-placeholder="challengePlaceholder" placeholder="Enter agreed code or action details..." autocomplete="off" />
-          <button id="btn-rand-challenge" class="btn" type="button" data-i18n="btnRandom">Random</button>
+          <div class="pane-title-wrap">
+            <h2 class="pane-title" data-i18n="verifyTitle">Call Verification (Anti-Deepfake)</h2>
+          </div>
+          <span id="verify-mode-badge" class="pill info"></span>
         </div>
 
         <div class="code-grid">
@@ -134,6 +126,18 @@
             <span id="peer-code-label" class="code-card-label"></span>
             <span id="peer-code-value" class="code-card-value">--- ---</span>
           </div>
+        </div>
+
+        <label class="verify-label" for="challenge-input" data-i18n="challengeLabel">Optional: bind to call matter / random digits to defeat real-time relay</label>
+        <div class="challenge-input-row">
+          <input id="challenge-input" type="text" data-i18n-placeholder="challengePlaceholder" placeholder="Leave empty for live 30s TOTP, or enter e.g. &quot;50000-8841&quot;..." autocomplete="off" />
+          <button id="btn-rand-challenge" class="btn" type="button" data-i18n="btnRandom">Random</button>
+          <button id="btn-clear-challenge" class="btn" type="button" data-i18n="btnClear">Clear</button>
+        </div>
+
+        <div class="verify-row">
+          <span class="verify-label" data-i18n="sessionCodeLabel">Session Code (bound to handshake)</span>
+          <span id="session-code" class="code-big muted">—</span>
         </div>
       </div>
     </section>

@@ -5,8 +5,8 @@ export interface Translations {
   pageTitle: string;
   headerBadge: string;
 
-  myKeyTitle: (selfName: string) => string;
-  peerKeyTitle: (peerName: string) => string;
+  myHandshakeTitle: (selfName: string) => string;
+  peerHandshakeTitle: (peerName: string) => string;
   plaintextTitle: string;
   ciphertextTitle: string;
   filesTitle: string;
@@ -19,17 +19,19 @@ export interface Translations {
   btnClear: string;
   btnRandom: string;
 
-  peerKeyPlaceholder: (peerName: string) => string;
+  myStatusHello: (peerName: string) => string;
+  myStatusReplyReady: (peerName: string) => string;
+  myStatusSessionActive: string;
+  peerHandshakePlaceholder: (peerName: string) => string;
   plaintextPlaceholder: string;
   ciphertextPlaceholder: string;
 
-  fpCopyTitle: string;
-  statusVerified: (shortFp: string) => string;
+  statusSessionReady: (sas: string) => string;
   statusWrongDirection: string;
-  statusKeyAuthFailed: string;
-  statusInvalidKey: string;
-  statusNeedPeerKey: string;
-  statusEncrypted: string;
+  statusAuthFailed: string;
+  statusInvalidPacket: string;
+  statusNeedSession: string;
+  statusEncrypted: (chars: number) => string;
   statusDecrypted: string;
   statusDecryptFailed: string;
 
@@ -37,12 +39,14 @@ export interface Translations {
   encFileDropHint: string;
   decFileDropTitle: string;
   decFileDropHint: string;
-  fileNeedPeerKey: string;
+  fileNeedSession: string;
   fileEncryptedOk: (opaqueName: string, sizeText: string) => string;
   fileDecryptedOk: (origName: string, sizeText: string) => string;
   fileEncryptFailed: string;
   fileDecryptFailed: string;
 
+  totpModeBadge: (sec: number) => string;
+  challengeModeBadge: string;
   sessionCodeLabel: string;
   sessionCodePending: string;
   challengeLabel: string;
@@ -57,33 +61,35 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
   en: {
     htmlLang: 'en',
     pageTitle: 'PQVault — Paired Post-Quantum Forward-Secret Vault',
-    headerBadge: 'X-Wing + PSK · AES-256-GCM · Forward Secret · Offline',
+    headerBadge: '1-RTT X-Wing + PSK · Compact AES-256-GCM · Forward Secret · Offline',
 
-    myKeyTitle: (selfName) => `My Ephemeral Key (${selfName})`,
-    peerKeyTitle: (peerName) => `Peer Ephemeral Key (${peerName})`,
+    myHandshakeTitle: (selfName) => `My Handshake (${selfName})`,
+    peerHandshakeTitle: (peerName) => `Peer Handshake (${peerName})`,
     plaintextTitle: 'Plaintext',
-    ciphertextTitle: 'Ciphertext',
+    ciphertextTitle: 'Compact Ciphertext (PQV2)',
     filesTitle: 'Encrypted Files (Filename Hidden)',
     verifyTitle: 'Call Verification (Anti-Deepfake)',
 
     btnCopy: 'Copy',
     btnCopied: 'Copied',
     btnPaste: 'Paste',
-    btnNew: 'New',
+    btnNew: 'New Session',
     btnClear: 'Clear',
     btnRandom: 'Random',
 
-    peerKeyPlaceholder: (peerName) => `Paste ${peerName}'s authenticated PQVAULT KEY here...`,
-    plaintextPlaceholder: 'Type or paste plaintext — automatically encrypted to ciphertext...',
-    ciphertextPlaceholder: 'Encrypted output appears here, or paste received PQVAULT MESSAGE to decrypt...',
+    myStatusHello: (peerName) => `HELLO · Copy to ${peerName}`,
+    myStatusReplyReady: (peerName) => `REPLY Ready · Send back to ${peerName}`,
+    myStatusSessionActive: 'Session Active',
+    peerHandshakePlaceholder: (peerName) => `Paste ${peerName}'s PQVAULT HELLO or PQVAULT REPLY here...`,
+    plaintextPlaceholder: 'Type or paste plaintext — encrypts into a compact PQV2 ciphertext...',
+    ciphertextPlaceholder: 'Compact PQV2:... ciphertext appears here, or paste peer ciphertext to decrypt...',
 
-    fpCopyTitle: 'Click to copy short fingerprint',
-    statusVerified: (shortFp) => `Verified · ${shortFp}`,
-    statusWrongDirection: 'Wrong side (own key)',
-    statusKeyAuthFailed: 'Auth failed / forged',
-    statusInvalidKey: 'Invalid key',
-    statusNeedPeerKey: 'Need verified peer key',
-    statusEncrypted: 'Encrypted',
+    statusSessionReady: (sas) => `Connected · SAS ${sas}`,
+    statusWrongDirection: 'Wrong side (own packet)',
+    statusAuthFailed: 'Auth failed / mismatched',
+    statusInvalidPacket: 'Invalid handshake',
+    statusNeedSession: 'Complete 1-RTT handshake above first',
+    statusEncrypted: (chars) => `Encrypted · ${chars} chars`,
     statusDecrypted: 'Decrypted',
     statusDecryptFailed: 'Cannot decrypt',
 
@@ -91,16 +97,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
     encFileDropHint: 'Drop or click any file → random .enc',
     decFileDropTitle: 'Decrypt .enc File',
     decFileDropHint: 'Drop or click .enc → restores filename',
-    fileNeedPeerKey: 'Verify peer ephemeral key first before encrypting files.',
+    fileNeedSession: 'Complete the 1-RTT session handshake above before encrypting or decrypting files.',
     fileEncryptedOk: (opaqueName, sizeText) => `Saved ${opaqueName} (${sizeText}) — original filename encrypted inside.`,
     fileDecryptedOk: (origName, sizeText) => `Decrypted "${origName}" (${sizeText}).`,
     fileEncryptFailed: 'File encryption failed.',
-    fileDecryptFailed: 'File decryption failed: wrong session key, mismatched pair, or corrupted file.',
+    fileDecryptFailed: 'File decryption failed: wrong session or corrupted file.',
 
-    sessionCodeLabel: 'Session Code (bound to both keys)',
-    sessionCodePending: 'Verify peer key to show',
-    challengeLabel: 'Call challenge / matter (e.g. random digits or "50000-8841")',
-    challengePlaceholder: 'Enter agreed code or action details...',
+    totpModeBadge: (sec) => `30s TOTP · ${sec}s`,
+    challengeModeBadge: 'Context-Bound (Anti-Relay)',
+    sessionCodeLabel: 'Session Code (bound to handshake)',
+    sessionCodePending: 'Complete handshake to show',
+    challengeLabel: 'Optional: bind to call matter / random digits to defeat real-time relay',
+    challengePlaceholder: 'Leave empty for live 30s TOTP, or enter e.g. "50000-8841"...',
     myCodeLabel: (selfName, peerName) => `${selfName} → ${peerName} (I read)`,
     peerCodeLabel: (peerName, selfName) => `${peerName} → ${selfName} (Peer reads)`,
 
@@ -110,33 +118,35 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
   zh: {
     htmlLang: 'zh-CN',
     pageTitle: 'PQVault — 离线抗量子前向保密通信与防伪工具',
-    headerBadge: 'X-Wing + 身份密钥 · AES-256-GCM · 前向保密 · 纯离线',
+    headerBadge: '一次 X-Wing 握手 + 身份密钥 · 短 AES-256-GCM 密文 · 前向保密 · 纯离线',
 
-    myKeyTitle: (selfName) => `我的临时公钥（${selfName}）`,
-    peerKeyTitle: (peerName) => `对方临时公钥（${peerName}）`,
+    myHandshakeTitle: (selfName) => `我的握手码（${selfName}）`,
+    peerHandshakeTitle: (peerName) => `对方握手码（${peerName}）`,
     plaintextTitle: '明文',
-    ciphertextTitle: '密文',
+    ciphertextTitle: '短密文（PQV2）',
     filesTitle: '文件加密 / 解密（隐藏原文件名）',
-    verifyTitle: '通话防伪核验（抗 AI 变声与中继）',
+    verifyTitle: '通话防伪核验（开箱 30s TOTP / 挑战绑定）',
 
     btnCopy: '复制',
     btnCopied: '已复制',
     btnPaste: '粘贴',
-    btnNew: '换新密钥',
+    btnNew: '新建会话',
     btnClear: '清空',
     btnRandom: '随机',
 
-    peerKeyPlaceholder: (peerName) => `粘贴 ${peerName} 发来的 PQVAULT KEY（自动用共享身份密钥验真）...`,
-    plaintextPlaceholder: '输入或粘贴明文，自动加密同步到右侧密文框...',
-    ciphertextPlaceholder: '加密结果自动显示于此，也可直接粘贴收到的 PQVAULT MESSAGE 自动解密...',
+    myStatusHello: (peerName) => `HELLO · 发给 ${peerName} 发起握手`,
+    myStatusReplyReady: (peerName) => `REPLY 回执已生成 · 复制发回 ${peerName}`,
+    myStatusSessionActive: '会话已建立',
+    peerHandshakePlaceholder: (peerName) => `粘贴 ${peerName} 发来的 PQVAULT HELLO 或 PQVAULT REPLY...`,
+    plaintextPlaceholder: '输入或粘贴明文，自动同步为右侧极短的 PQV2 密文...',
+    ciphertextPlaceholder: '极短的 PQV2:... 密文自动显示于此，也可直接粘贴收到的密文自动解密...',
 
-    fpCopyTitle: '点击复制短指纹',
-    statusVerified: (shortFp) => `已验真 · ${shortFp}`,
-    statusWrongDirection: '方向错误（本方密钥）',
-    statusKeyAuthFailed: '验真失败 / 非法伪造',
-    statusInvalidKey: '公钥格式无效',
-    statusNeedPeerKey: '请先验真对方临时公钥',
-    statusEncrypted: '已加密',
+    statusSessionReady: (sas) => `已建立会话 · 核验码 ${sas}`,
+    statusWrongDirection: '方向错误（本方数据包）',
+    statusAuthFailed: '验真失败 / 会话不匹配',
+    statusInvalidPacket: '握手码格式无效',
+    statusNeedSession: '请先在上方完成一次握手',
+    statusEncrypted: (chars) => `已加密 · ${chars} 字符`,
     statusDecrypted: '已解密',
     statusDecryptFailed: '无法解密',
 
@@ -144,52 +154,56 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
     encFileDropHint: '点击或拖拽文件 → 随机名 .enc',
     decFileDropTitle: '解密 .enc 文件',
     decFileDropHint: '点击或拖拽 .enc → 自动还原原文件名',
-    fileNeedPeerKey: '请先在右上角填入并验真对方的临时公钥，再加密文件。',
+    fileNeedSession: '请先在上方完成一次会话握手，再加密或解密文件。',
     fileEncryptedOk: (opaqueName, sizeText) => `已加密下载 ${opaqueName}（${sizeText}），原文件名已隐藏在密文内。`,
     fileDecryptedOk: (origName, sizeText) => `已解密并还原文件名「${origName}」（${sizeText}）。`,
     fileEncryptFailed: '文件加密失败。',
-    fileDecryptFailed: '文件解密失败：可能不是当前会话密钥、配对不匹配或文件已损坏。',
+    fileDecryptFailed: '文件解密失败：非当前会话或文件已损坏。',
 
-    sessionCodeLabel: '会话绑定核验码（焊死双方临时公钥）',
-    sessionCodePending: '验真对方公钥后自动生成',
-    challengeLabel: '通话挑战词 / 具体事项（如随机数字或「50000-8841」）',
-    challengePlaceholder: '输入口头约定的挑战数或转账/事项摘要...',
+    totpModeBadge: (sec) => `30s 实时码 · ${sec}s`,
+    challengeModeBadge: '上下文绑定（防中继）',
+    sessionCodeLabel: '会话绑定核验码（焊死本次握手）',
+    sessionCodePending: '完成握手后自动生成',
+    challengeLabel: '可选：填入通话具体事项或随机挑战词，彻底防两头串线中继',
+    challengePlaceholder: '留空显示实时 30s 双向码；填入如「50000-8841」切换挑战绑定...',
     myCodeLabel: (selfName, peerName) => `${selfName} → ${peerName}（我念给对方）`,
     peerCodeLabel: (peerName, selfName) => `${peerName} → ${selfName}（对方念给我）`,
 
-    footerNotice: "严格 CSP 零联网（default-src 'none'）· 本 HTML 内嵌长期身份密钥 K，请仅离线保存切勿同步到网盘 · 每次会话的临时私钥仅存于内存，关闭页面即销毁（具备前向保密）。",
+    footerNotice: "严格 CSP 零联网（default-src 'none'）· 本 HTML 内嵌长期身份密钥 K，请仅离线保存切勿同步到网盘 · 临时会话密钥仅存于内存，关闭页面即销毁（前向保密）。",
   },
 
   ja: {
     htmlLang: 'ja',
     pageTitle: 'PQVault — オフライン耐量子前方秘匿ツール',
-    headerBadge: 'X-Wing + PSK · AES-256-GCM · 前方秘匿 · オフライン',
+    headerBadge: '1-RTT X-Wing + PSK · 短縮 AES-256-GCM · 前方秘匿 · オフライン',
 
-    myKeyTitle: (selfName) => `自分の一時公開鍵（${selfName}）`,
-    peerKeyTitle: (peerName) => `相手の一時公開鍵（${peerName}）`,
+    myHandshakeTitle: (selfName) => `自分のハンドシェイク（${selfName}）`,
+    peerHandshakeTitle: (peerName) => `相手のハンドシェイク（${peerName}）`,
     plaintextTitle: '平文',
-    ciphertextTitle: '暗号文',
+    ciphertextTitle: '短縮暗号文（PQV2）',
     filesTitle: 'ファイル暗号化 / 復号（ファイル名秘匿）',
-    verifyTitle: '通話本人確認（AIなりすまし・中継対策）',
+    verifyTitle: '通話本人確認（30秒 TOTP / チャレンジ結合）',
 
     btnCopy: 'コピー',
     btnCopied: 'コピー済',
     btnPaste: '貼付',
-    btnNew: '鍵を再生成',
+    btnNew: '新規セッション',
     btnClear: 'クリア',
     btnRandom: 'ランダム',
 
-    peerKeyPlaceholder: (peerName) => `${peerName} の PQVAULT KEY を貼り付け（共有鍵で自動検証）...`,
-    plaintextPlaceholder: '平文を入力または貼り付けると、右の暗号文へ自動同期されます...',
-    ciphertextPlaceholder: '暗号文がここに同期されます。受信した PQVAULT MESSAGE を貼り付けると自動復号されます...',
+    myStatusHello: (peerName) => `HELLO · ${peerName} に送信して開始`,
+    myStatusReplyReady: (peerName) => `REPLY 準備完了 · ${peerName} に返送`,
+    myStatusSessionActive: 'セッション確立済',
+    peerHandshakePlaceholder: (peerName) => `${peerName} の PQVAULT HELLO または PQVAULT REPLY を貼り付け...`,
+    plaintextPlaceholder: '平文を入力または貼り付けると、短い PQV2 暗号文へ自動同期されます...',
+    ciphertextPlaceholder: '短い PQV2:... 暗号文がここに同期されます。受信した暗号文を貼ると自動復号されます...',
 
-    fpCopyTitle: 'クリックして短縮フィンガープリントをコピー',
-    statusVerified: (shortFp) => `検証済 · ${shortFp}`,
-    statusWrongDirection: '方向エラー（自分の鍵）',
-    statusKeyAuthFailed: '認証失敗 / 偽造',
-    statusInvalidKey: '無効な公開鍵',
-    statusNeedPeerKey: '相手の一時公開鍵が必要',
-    statusEncrypted: '暗号化済',
+    statusSessionReady: (sas) => `接続済 · SAS ${sas}`,
+    statusWrongDirection: '方向エラー（自分のデータ）',
+    statusAuthFailed: '認証失敗 / セッション不一致',
+    statusInvalidPacket: '無効なハンドシェイク',
+    statusNeedSession: '先に上の 1-RTT ハンドシェイクを完了してください',
+    statusEncrypted: (chars) => `暗号化済 · ${chars} 文字`,
     statusDecrypted: '復号済',
     statusDecryptFailed: '復号できません',
 
@@ -197,20 +211,22 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
     encFileDropHint: 'ドラッグまたはクリック → ランダム名 .enc',
     decFileDropTitle: '.enc を復号',
     decFileDropHint: 'ドラッグまたはクリック → 元のファイル名を復元',
-    fileNeedPeerKey: 'ファイルを暗号化する前に、右上で相手の一時公開鍵を検証してください。',
+    fileNeedSession: 'ファイルを暗号化・復号する前に、上のセッションハンドシェイクを完了してください。',
     fileEncryptedOk: (opaqueName, sizeText) => `${opaqueName}（${sizeText}）を保存しました（元のファイル名は暗号化済み）。`,
     fileDecryptedOk: (origName, sizeText) => `「${origName}」（${sizeText}）を復号して復元しました。`,
     fileEncryptFailed: 'ファイルの暗号化に失敗しました。',
-    fileDecryptFailed: 'ファイルの復号に失敗しました（セッション鍵不一致または破損）。',
+    fileDecryptFailed: 'ファイルの復号に失敗しました（セッション不一致または破損）。',
 
-    sessionCodeLabel: 'セッション検証コード（双方の公開鍵をバインド）',
-    sessionCodePending: '相手鍵の検証後に自動表示',
-    challengeLabel: '通話チャレンジ / 確認事項（例：乱数や「50000-8841」）',
-    challengePlaceholder: '口頭で確認する乱数や送金先・金額などを入力...',
+    totpModeBadge: (sec) => `30秒 TOTP · ${sec}s`,
+    challengeModeBadge: 'コンテキスト結合（中継対策）',
+    sessionCodeLabel: 'セッション検証コード（今回の握手に結合）',
+    sessionCodePending: 'ハンドシェイク完了後に表示',
+    challengeLabel: '任意：通話の重要事項や乱数を入力してリアルタイム中継を防止',
+    challengePlaceholder: '空欄で30秒TOTP表示、例「50000-8841」でチャレンジ結合へ切替...',
     myCodeLabel: (selfName, peerName) => `${selfName} → ${peerName}（自分が読み上げ）`,
     peerCodeLabel: (peerName, selfName) => `${peerName} → ${selfName}（相手が読み上げ）`,
 
-    footerNotice: "厳格な CSP 通信遮断（default-src 'none'）· このHTMLには共有身元鍵 K が含まれます（クラウド同期厳禁）· セッション秘密鍵はメモリ内のみでタブ終了時に消去（前方秘匿性）。",
+    footerNotice: "厳格な CSP 通信遮断（default-src 'none'）· このHTMLには共有身元鍵 K が含まれます（クラウド同期厳禁）· セッション鍵はメモリ内のみでタブ終了時に消去（前方秘匿性）。",
   },
 };
 
