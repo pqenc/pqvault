@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
+  <title>PQVault — Paired Post-Quantum Forward-Secret Vault</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <h1>PQVault</h1>
+        <span id="pair-badge" class="pair-badge"></span>
+        <span class="spec-badge" data-i18n="headerBadge">X-Wing + PSK · AES-256-GCM · Forward Secret · Offline</span>
+      </div>
+
+      <div class="lang-switch" role="group" aria-label="Language selector">
+        <button class="lang-btn active" data-lang="en" type="button">EN</button>
+        <button class="lang-btn" data-lang="zh" type="button">中文</button>
+        <button class="lang-btn" data-lang="ja" type="button">日本語</button>
+      </div>
+    </header>
+
+    <!-- Row 1: Authenticated Ephemeral Keys -->
+    <section class="grid-2">
+      <div class="pane">
+        <div class="pane-head">
+          <div class="pane-title-wrap">
+            <h2 id="my-key-title" class="pane-title">My Ephemeral Key</h2>
+            <button id="my-fp" class="pill fp" type="button"></button>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-copy-my-key" class="btn" type="button" data-i18n="btnCopy">Copy</button>
+            <button id="btn-new-key" class="btn" type="button" data-i18n="btnNew">New</button>
+          </div>
+        </div>
+        <textarea id="my-key" class="key-area" readonly spellcheck="false"></textarea>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <div class="pane-title-wrap">
+            <h2 id="peer-key-title" class="pane-title">Peer Ephemeral Key</h2>
+            <span id="peer-status" class="pill hidden"></span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-paste-peer-key" class="btn" type="button" data-i18n="btnPaste">Paste</button>
+            <button id="btn-clear-peer-key" class="btn" type="button" data-i18n="btnClear">Clear</button>
+          </div>
+        </div>
+        <textarea id="peer-key" class="key-area" spellcheck="false"></textarea>
+      </div>
+    </section>
+
+    <!-- Row 2: Live-Synced Text Encryption / Decryption -->
+    <section class="grid-2">
+      <div class="pane">
+        <div class="pane-head">
+          <div class="pane-title-wrap">
+            <h2 class="pane-title" data-i18n="plaintextTitle">Plaintext</h2>
+            <span id="plain-status" class="pill hidden"></span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-copy-plain" class="btn" type="button" data-i18n="btnCopy">Copy</button>
+            <button id="btn-clear-plain" class="btn" type="button" data-i18n="btnClear">Clear</button>
+          </div>
+        </div>
+        <textarea id="plaintext" class="msg-area plain" data-i18n-placeholder="plaintextPlaceholder" placeholder="Type or paste plaintext — automatically encrypted to ciphertext..."></textarea>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <div class="pane-title-wrap">
+            <h2 class="pane-title" data-i18n="ciphertextTitle">Ciphertext</h2>
+            <span id="cipher-status" class="pill hidden"></span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-copy-cipher" class="btn" type="button" data-i18n="btnCopy">Copy</button>
+            <button id="btn-clear-cipher" class="btn" type="button" data-i18n="btnClear">Clear</button>
+          </div>
+        </div>
+        <textarea id="ciphertext" class="msg-area" spellcheck="false" data-i18n-placeholder="ciphertextPlaceholder" placeholder="Encrypted output appears here, or paste received PQVAULT MESSAGE to decrypt..."></textarea>
+      </div>
+    </section>
+
+    <!-- Row 3: File Encryption (Hidden Filename) & Context-Bound Call Verification -->
+    <section class="grid-2">
+      <div class="pane">
+        <div class="pane-head">
+          <h2 class="pane-title" data-i18n="filesTitle">Encrypted Files (Filename Hidden)</h2>
+        </div>
+
+        <div class="drop-grid">
+          <div id="enc-file-drop" class="drop-zone" role="button" tabindex="0">
+            <div class="drop-title" data-i18n="encFileDropTitle">Encrypt File</div>
+            <div class="drop-hint" data-i18n="encFileDropHint">Drop or click any file → random .enc</div>
+            <input id="enc-file-input" type="file" class="hidden" />
+          </div>
+
+          <div id="dec-file-drop" class="drop-zone" role="button" tabindex="0">
+            <div class="drop-title" data-i18n="decFileDropTitle">Decrypt .enc File</div>
+            <div class="drop-hint" data-i18n="decFileDropHint">Drop or click .enc → restores filename</div>
+            <input id="dec-file-input" type="file" class="hidden" />
+          </div>
+        </div>
+
+        <div id="file-status" class="file-msg hidden"></div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <h2 class="pane-title" data-i18n="verifyTitle">Call Verification (Anti-Deepfake)</h2>
+        </div>
+
+        <div class="verify-row">
+          <span class="verify-label" data-i18n="sessionCodeLabel">Session Code (bound to both keys)</span>
+          <span id="session-code" class="code-big muted">—</span>
+        </div>
+
+        <label class="verify-label" for="challenge-input" data-i18n="challengeLabel">Call challenge / matter (e.g. random digits or "50000-8841")</label>
+        <div class="challenge-input-row">
+          <input id="challenge-input" type="text" data-i18n-placeholder="challengePlaceholder" placeholder="Enter agreed code or action details..." autocomplete="off" />
+          <button id="btn-rand-challenge" class="btn" type="button" data-i18n="btnRandom">Random</button>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card mine">
+            <span id="my-code-label" class="code-card-label"></span>
+            <span id="my-code-value" class="code-card-value">--- ---</span>
+          </div>
+          <div class="code-card peer">
+            <span id="peer-code-label" class="code-card-label"></span>
+            <span id="peer-code-value" class="code-card-value">--- ---</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer data-i18n="footerNotice">CSP default-src 'none' · This HTML holds your shared identity key K — keep offline &amp; do NOT cloud-sync · Ephemeral session keys stay in RAM only (Forward Secrecy).</footer>
+  </div>
+
+  <script>window.__PQVAULT_CONFIG__ = /*__PQVAULT_CONFIG__*/null;</script>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
